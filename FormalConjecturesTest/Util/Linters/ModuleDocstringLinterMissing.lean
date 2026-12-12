@@ -48,8 +48,10 @@ run_cmd do
   let declarations := "def first : Nat := Nat.zero\n\
     def second : Nat := Nat.succ first\n"
   checkMissingDocstring declarations [{ line := 4, column := 0 }]
-  checkMissingDocstring ("-- Comment\nnamespace Example\n" ++ declarations ++ "end Example\n")
-    [{ line := 5, column := 0 }]
+  -- Moving the comment changes the header position without changing the filename or file size.
+  let namespaceBody := "namespace Example\n" ++ declarations ++ "end Example\n"
+  checkMissingDocstring (namespaceBody ++ "-- Comment\n") [{ line := 4, column := 0 }]
+  checkMissingDocstring ("-- Comment\n" ++ namespaceBody) [{ line := 5, column := 0 }]
   checkMissingDocstring ("set_option pp.universes true in\n  " ++ declarations)
     [{ line := 5, column := 2 }]
   checkMissingDocstring ("set_option linter.style.moduleDocstring false in\n" ++ declarations) []

@@ -16,6 +16,7 @@ limitations under the License.
 module
 
 public import Lean
+meta import Std.Sync.Mutex
 
 /-!
 # The Module Docstring Linter
@@ -40,6 +41,24 @@ register_option linter.style.moduleDocstring : Bool := {
 
 namespace ModuleDocstringLinter
 
+/-- Cache two header positions so overlapping files can reuse both parses. -/
+private initialize headerEndCache : Std.Mutex (List (String × String.Pos.Raw)) ←
+  Std.Mutex.new []
+
+private def isFirstCommand : CommandElabM Bool := do
+  let ctx ← read
+  -- `Elab.process` starts at position zero for command strings without a parsed header.
+  if ctx.cmdPos == 0 then return true
+  let source := ctx.fileMap.source
+  -- `cmdPos` refers to the outer command, even after `withSetOptionIn`.
+  if let some pos := (← headerEndCache.atomically get).lookup source then
+    return ctx.cmdPos == pos
+  let (_, state, _) ← Parser.parseHeader
+    { inputString := source, fileName := ctx.fileName, fileMap := ctx.fileMap }
+  headerEndCache.atomically do
+    modify fun cache => (cache.insert (source, state.pos)).take 2
+  return ctx.cmdPos == state.pos
+
 /-- The module docstring linter checks two things:
 - A file that begins its body without a `/-! ... -/` block gets one warning
   on its first command.
@@ -57,12 +76,7 @@ def moduleDocstringLinter : Linter where run := withSetOptionIn fun stx ↦ do
          module documentation; convert additional ones to \
          regular comments (`/- ... -/`)."
   else if numDocs == 0 then
-    let ctx ← read
-    let (_, headerEnd, _) ← Parser.parseHeader
-      { inputString := ctx.fileMap.source, fileName := ctx.fileName, fileMap := ctx.fileMap }
-    -- `cmdPos` is the parser position before the outer command, even after `withSetOptionIn`.
-    -- `Elab.process` starts at position zero for command strings without a parsed header.
-    if ctx.cmdPos == 0 || ctx.cmdPos == headerEnd.pos then
+    if ← isFirstCommand then
       logLint linter.style.moduleDocstring stx
         "This file has no module docstring (`/-! ... -/`). \
          Add one after the imports to document the file."
