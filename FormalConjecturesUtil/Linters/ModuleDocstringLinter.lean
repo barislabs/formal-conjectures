@@ -22,8 +22,8 @@ public import Lean
 
 This file implements a linter that enforces module docstring hygiene:
 
-1. **Missing module docstring**: warns when a file has no `/-! ... -/`
-   block at all (detected on the first non-`moduleDoc` command).
+1. **Missing module docstring**: warns on the first command after the header
+   when no `/-! ... -/` block has been seen.
 2. **Duplicate module docstrings**: warns when a file has more than one
    `/-! ... -/` block (subsequent blocks should be regular `/- ... -/`
    comments).
@@ -40,39 +40,31 @@ register_option linter.style.moduleDocstring : Bool := {
 
 namespace ModuleDocstringLinter
 
-/-- Files whose first non-`moduleDoc` command has already been
-processed (so we emit the "missing" warning at most once). -/
-private initialize checkedForDoc :
-    IO.Ref (Std.HashSet String) ← IO.mkRef {}
-
 /-- The module docstring linter checks two things:
-- A file that has **no** `/-! ... -/` block gets a warning on its
-  first non-`moduleDoc` command.
+- A file that begins its body without a `/-! ... -/` block gets one warning
+  on its first command.
 - A file that has **more than one** `/-! ... -/` block gets a
   warning on each extra block. -/
 def moduleDocstringLinter : Linter where run := withSetOptionIn fun stx ↦ do
-  let fileName ← getFileName
+  unless getLinterValue linter.style.moduleDocstring (← getLinterOptions) do return
   let env ← getEnv
+  let numDocs := (getMainModuleDoc env).size + (getMainVersoModuleDocs env).snippets.size
   if stx.getKind == ``Lean.Parser.Command.moduleDoc then
-    -- Duplicate check
-    let numDocs := (getMainModuleDoc env).size + (getMainVersoModuleDocs env).snippets.size
     if numDocs > 1 then
-      Lean.Linter.logLintIf linter.style.moduleDocstring stx
+      logLint linter.style.moduleDocstring stx
         "This file has more than one module docstring \
          (`/-! ... -/`). Only the first one is treated as \
          module documentation; convert additional ones to \
          regular comments (`/- ... -/`)."
-  else
-    -- Missing check: on the first non-moduleDoc command,
-    -- warn if no moduleDoc has been seen for this file.
-    let checked ← checkedForDoc.get
-    unless checked.contains fileName do
-      checkedForDoc.modify (·.insert fileName)
-      let hasDoc := !(getMainModuleDoc env).isEmpty || !(getMainVersoModuleDocs env).snippets.isEmpty
-      unless hasDoc do
-        Lean.Linter.logLintIf linter.style.moduleDocstring stx
-          "This file has no module docstring (`/-! ... -/`). \
-           Add one after the imports to document the file."
+  else if numDocs == 0 then
+    let ctx ← read
+    let (_, headerEnd, _) ← Parser.parseHeader
+      { inputString := ctx.fileMap.source, fileName := ctx.fileName, fileMap := ctx.fileMap }
+    -- `cmdPos` is the parser position before the outer command, even after `withSetOptionIn`.
+    if ctx.cmdPos == headerEnd.pos then
+      logLint linter.style.moduleDocstring stx
+        "This file has no module docstring (`/-! ... -/`). \
+         Add one after the imports to document the file."
 
 initialize addLinter moduleDocstringLinter
 
