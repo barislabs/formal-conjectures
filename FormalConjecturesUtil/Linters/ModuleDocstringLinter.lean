@@ -61,7 +61,8 @@ def moduleDocstringLinter : Linter where run := withSetOptionIn fun stx ↦ do
     let (_, headerEnd, _) ← Parser.parseHeader
       { inputString := ctx.fileMap.source, fileName := ctx.fileName, fileMap := ctx.fileMap }
     -- `cmdPos` is the parser position before the outer command, even after `withSetOptionIn`.
-    if ctx.cmdPos == headerEnd.pos then
+    -- `Elab.process` starts at position zero for command strings without a parsed header.
+    if ctx.cmdPos == 0 || ctx.cmdPos == headerEnd.pos then
       logLint linter.style.moduleDocstring stx
         "This file has no module docstring (`/-! ... -/`). \
          Add one after the imports to document the file."
